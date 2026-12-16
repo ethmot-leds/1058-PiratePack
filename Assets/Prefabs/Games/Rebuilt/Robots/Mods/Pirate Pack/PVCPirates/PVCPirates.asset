@@ -1,0 +1,32 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: be1409438a6844eea96767966da7413b, type: 3}
+  m_Name: PVCPirates
+  m_EditorClassIdentifier: 
+  teamNumber: 1058
+  teamName: PVC Pirates
+  robotImage: {fileID: 0}
+  mainRobot:
+    displayName: Undertow
+    robotPrefab: {fileID: 5678805060935467501, guid: f750ba851c9dfc140ae86a1aa7f276b0,
+      type: 3}
+    mainMenuPrefab: {fileID: 7983837069571789898, guid: 3cbd3135971ffa84b9cc8cb3e710df50,
+      type: 3}
+    spawnSelectionPrefab: {fileID: 8093726984814822486, guid: b7d4092b03c5455478518dc7df36db0c,
+      type: 3}
+    preloadGamePiece: {fileID: 2886892246794840118, guid: 96adc4350dc09d942b6bf56af73710ca,
+      type: 3}
+    tutorialCards:
+    - {fileID: 6679738110552289191, guid: 346077151f966be469dfb3be923f48f2, type: 3}
+    - {fileID: 2274995891765006519, guid: 32cd76779f7ac624cb624022b695d4c5, type: 3}
+    - {fileID: 1756213460904052939, guid: f61cc2eb04f35604ea86fe12dbe0b97d, type: 3}
+  alternateRobots: []
