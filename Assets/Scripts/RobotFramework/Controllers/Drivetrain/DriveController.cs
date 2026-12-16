@@ -139,6 +139,7 @@ namespace RobotFramework.Controllers.Drivetrain
         private float? _brakeOverrideOnce = null;
         protected float _actionKeyMp;
         protected int _latchedActionKey;
+        private float _fieldCentricYawOffset;
 
         // Last input state
         protected ChassisVelocity _lastTarget = new();
@@ -398,6 +399,27 @@ namespace RobotFramework.Controllers.Drivetrain
         }
 
         /// <summary>
+        /// Makes forward player input align with the robot's current heading while preserving
+        /// field-centric driving. Call this from a robot-specific heading-reset binding.
+        /// </summary>
+        public void ResetFieldCentricPerspective()
+        {
+            if (_rb == null || _robotBase == null) return;
+
+            float yaw = _rb.rotation.eulerAngles.y;
+            if (_robotBase.ThirdPersonCam != null)
+            {
+                yaw -= _robotBase.ThirdPersonCam.CameraObject.transform.eulerAngles.y;
+            }
+            else if (_robotBase.DriverStationCam != null)
+            {
+                yaw += _robotBase.Alliance == Alliance.Blue ? 90f : -90f;
+            }
+
+            _fieldCentricYawOffset = -yaw;
+        }
+
+        /// <summary>
         /// Checks prerequisites for this class to function.
         /// </summary>
         protected void ValidateSetup()
@@ -542,7 +564,7 @@ namespace RobotFramework.Controllers.Drivetrain
                             yaw = _rb.rotation.eulerAngles.y+ (_robotBase.Alliance == Alliance.Blue ? 90f : -90f);
                         }
 
-                        var robotRelative = Quaternion.AngleAxis(yaw, Vector3.up) * driveInput;
+                        var robotRelative = Quaternion.AngleAxis(yaw + _fieldCentricYawOffset, Vector3.up) * driveInput;
 
                         v.vx = robotRelative.x;
                         v.vy = robotRelative.z;
