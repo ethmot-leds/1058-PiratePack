@@ -3,15 +3,13 @@ using Games.Rebuilt.GameManagement;
 using Games.Rebuilt.Robots;
 using GameSystems.Modding.Authoring.GameSystems.Modding.Editor;
 using UnityEditor;
+using static PiratePackPaths;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 
 internal static class UndertowModpackSetup
 {
-    private const string Mods = "Assets/Prefabs/Games/Rebuilt/Robots/Mods/";
-    private const string Source = Mods + "PiratePack/Undertow/";
-    private const string Pack = Mods + "Pirate Pack/";
-    private const string Metadata = Pack + "PVCPirates/PVCPirates.asset";
+    private const string Metadata = Team + ".asset";
     private const string PackAsset = Pack + "Pirate Pack.asset";
 
     [MenuItem("Tools/Modding/Register Undertow %#F10")]
@@ -24,13 +22,14 @@ internal static class UndertowModpackSetup
         if (!metadata || !pack || !pack.Robots.Contains(metadata))
             throw new InvalidOperationException("The generated Pirate Pack must contain the PVC Pirates metadata.");
 
-        var model = AssetDatabase.LoadAssetAtPath<GameObject>(Source + "Models/Undertow.fbx");
+        var model = AssetDatabase.LoadAssetAtPath<GameObject>(UndertowModel);
         var fuel = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Games/Rebuilt/Fuel.prefab");
-        var prefab = PrefabUtility.LoadPrefabContents(Source + "Undertow.prefab");
+        var prefab = PrefabUtility.LoadPrefabContents(UndertowPrefab);
         try
         {
             prefab.SetActive(true);
             prefab.layer = LayerMask.NameToLayer("Robot");
+            prefab.tag = "BlueRobot";
             var body = prefab.GetComponent<Rigidbody>();
             body.mass = 55f;
             body.interpolation = RigidbodyInterpolation.Interpolate;
@@ -39,20 +38,20 @@ internal static class UndertowModpackSetup
             bumper.size = new Vector3(0.79f, 0.19f, 0.79f);
             var rebuilt = prefab.GetComponent<RebuiltRobotBase>();
             rebuilt.preloads ??= Array.Empty<GameObject>();
-            PrefabUtility.SaveAsPrefabAsset(prefab, Source + "Undertow.prefab");
+            PrefabUtility.SaveAsPrefabAsset(prefab, UndertowPrefab);
         }
         finally
         {
             PrefabUtility.UnloadPrefabContents(prefab);
         }
 
-        var menu = AddVisual(Pack + "PVCPirates/PVCPiratesMainMenu.prefab", model);
-        var spawn = AddVisual(Pack + "PVCPirates/PVCPiratesSpawnSelect.prefab", model);
+        var menu = AddVisual(Team + "MainMenu.prefab", model);
+        var spawn = AddVisual(Team + "SpawnSelect.prefab", model);
         var serialized = new SerializedObject(metadata);
         var variant = serialized.FindProperty("mainRobot");
         variant.FindPropertyRelative("displayName").stringValue = "Undertow";
         variant.FindPropertyRelative("robotPrefab").objectReferenceValue =
-            AssetDatabase.LoadAssetAtPath<GameObject>(Source + "Undertow.prefab");
+            AssetDatabase.LoadAssetAtPath<GameObject>(UndertowPrefab);
         variant.FindPropertyRelative("mainMenuPrefab").objectReferenceValue = menu;
         variant.FindPropertyRelative("spawnSelectionPrefab").objectReferenceValue = spawn;
         variant.FindPropertyRelative("preloadGamePiece").objectReferenceValue = fuel;
@@ -66,7 +65,7 @@ internal static class UndertowModpackSetup
             var destination = Pack + "Undertow Scripts/" + script;
             if (AssetDatabase.LoadAssetAtPath<MonoScript>(destination))
                 continue;
-            var error = AssetDatabase.MoveAsset(Source + "Scripts/" + script, destination);
+            var error = AssetDatabase.MoveAsset(Undertow + "Scripts/" + script, destination);
             if (!string.IsNullOrEmpty(error))
                 throw new InvalidOperationException(error);
         }
@@ -83,6 +82,13 @@ internal static class UndertowModpackSetup
         if (!pack || !metadata || metadata.RobotName != "Undertow" ||
             !AssetDatabase.LoadAssetAtPath<MonoScript>(Pack + "Undertow Scripts/UndertowDriveController.cs"))
             throw new InvalidOperationException("Run Register Undertow and allow Unity to compile before building.");
+        // Match resets remove robot roots by tag, independently of alliance selection.
+        for (int i = 0; i <= metadata.AlternateRobots.Count; i++)
+        {
+            if (!GameSystems.Management.RobotSpawnController.EditorValidateRobot(
+                    metadata, i, metadata.GameYear, metadata.GameType, out var error))
+                throw new InvalidOperationException($"Pirate Pack variant {i}: {error}");
+        }
         Selection.activeObject = pack;
         if (!ModBuildUtility.TryBuildModpack(pack, true, out _))
             throw new InvalidOperationException("Unity could not build Pirate Pack.");

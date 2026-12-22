@@ -4,15 +4,13 @@ using PiratePack.Rebuilt.Undertow;
 using RobotFramework;
 using RobotFramework.Controllers.Drivetrain;
 using UnityEditor;
+using static PiratePackPaths;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
 internal static class UndertowPracticeSetup
 {
-    private const string Folder = "Assets/Prefabs/Games/Rebuilt/Robots/Mods/PiratePack/Undertow";
-    private const string ScenePath = Folder + "/Undertow Practice.unity";
-    private const string PrefabPath = Folder + "/Undertow.prefab";
     private const float WheelOffset = 0.264f;
     private const float WheelRadius = 0.0508f;
     private const float WheelCenterHeight = 0.052f;
@@ -24,21 +22,21 @@ internal static class UndertowPracticeSetup
         if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
             return;
 
-        if (AssetDatabase.LoadAssetAtPath<SceneAsset>(ScenePath))
+        if (AssetDatabase.LoadAssetAtPath<SceneAsset>(UndertowPractice))
         {
-            EditorSceneManager.OpenScene(ScenePath);
+            EditorSceneManager.OpenScene(UndertowPractice);
             return;
         }
 
-        var model = AssetDatabase.LoadAssetAtPath<GameObject>(Folder + "/Models/Undertow.fbx");
-        if (!model || !AssetDatabase.LoadAssetAtPath<GameObject>(PrefabPath))
+        var model = AssetDatabase.LoadAssetAtPath<GameObject>(UndertowModel);
+        if (!model || !AssetDatabase.LoadAssetAtPath<GameObject>(UndertowPrefab))
             throw new InvalidOperationException("The Undertow model and prefab are required.");
 
-        var prefab = PrefabUtility.LoadPrefabContents(PrefabPath);
+        var prefab = PrefabUtility.LoadPrefabContents(UndertowPrefab);
         try
         {
             ConfigureSwerve(prefab.GetComponent<DriveController>());
-            PrefabUtility.SaveAsPrefabAsset(prefab, PrefabPath);
+            PrefabUtility.SaveAsPrefabAsset(prefab, UndertowPrefab);
         }
         finally
         {
@@ -92,7 +90,7 @@ internal static class UndertowPracticeSetup
         light.transform.rotation = Quaternion.Euler(48f, -30f, 0f);
         light.intensity = 1.2f;
         RenderSettings.ambientLight = new Color(0.65f, 0.65f, 0.65f);
-        if (!EditorSceneManager.SaveScene(scene, ScenePath))
+        if (!EditorSceneManager.SaveScene(scene, UndertowPractice))
             throw new InvalidOperationException("Unity could not save the Undertow practice scene.");
 
         Selection.activeGameObject = robot;
@@ -117,6 +115,7 @@ internal static class UndertowPracticeSetup
         var settings = new SerializedObject(drive);
         settings.FindProperty("drivetrainParent").objectReferenceValue = parent.gameObject;
         settings.FindProperty("gearRatio").floatValue = 6.75f;
+        settings.FindProperty("maxVelocity").boxedValue = new MoSimLib.SecureFloat(4.2f);
         settings.FindProperty("wheelDiameterInches").floatValue = 4f;
         settings.FindProperty("motor.config.K_p").floatValue = 0.5f;
         settings.FindProperty("motor.config.K_v").floatValue = 0.124f;

@@ -12,26 +12,55 @@ namespace PiratePack.Rebuilt.Undertow
         private readonly Transform intakeAssembly;
         private bool contactsConfigured;
         private readonly CapsuleCollider pusher;
+        public UndertowNet Net { get; }
         public bool ClearedIntake { get; private set; }
+
+        private static bool RidesOnExtension(Transform root, MeshRenderer mesh)
+        {
+            string part = mesh.name;
+            if (part.StartsWith("Extendable Hopper ", System.StringComparison.Ordinal) ||
+                part.StartsWith("Sliding Hook ", System.StringComparison.Ordinal) ||
+                part.StartsWith("IntaketoHopper Guide", System.StringComparison.Ordinal))
+                return true;
+
+            // Front and rear anchors share a CAD name. Only the front pair
+            // are mounted on the moving panel, 8 mm behind its face.
+            return part.StartsWith("Surgical Tubing Ziptie Mounts", System.StringComparison.Ordinal) &&
+                   Mathf.Abs(root.InverseTransformPoint(mesh.bounds.center).z - Front) < 0.03f;
+        }
 
         public UndertowHopperSlide(Rigidbody chassis, Transform intake, Transform mouth)
         {
             var root = chassis.transform;
+            var net = root.Find("Hopper Net");
+            if (net)
+            {
+                Net = new UndertowNet(net);
+                // A continuous backstop limits stretch under a full load. Never
+                // let the net collide with the intake, chassis, or field.
+                net.gameObject.layer = root.gameObject.layer;
+                var cover = net.gameObject.AddComponent<BoxCollider>();
+                cover.center = new Vector3(0f, 0.061f, 0.5f);
+                cover.size = new Vector3(0.707f, 0.012f, 1f);
+                cover.excludeLayers = ~LayerMask.GetMask("GamePiece1", "GamePieceAlt");
+                cover.sharedMaterial = ContactMaterial;
+            }
             intakeAssembly = intake;
             var carriage = new GameObject("Hopper Extension");
             carriage.layer = root.gameObject.layer;
             var frame = carriage.transform;
             frame.SetParent(root, false);
             frame.localPosition = Vector3.forward * Front;
-            foreach (var mesh in root.GetComponentsInChildren<MeshRenderer>(true))
+            // Attach at full extension before retracting. The pins and rear
+            // tubing anchors stay on the fixed frame while the hooks ride the rails.
+            foreach (var part in root.GetComponentsInChildren<Transform>(true))
             {
-                // Four of the crown sections belong to the fixed inner box.
-                if (mesh.name.StartsWith("Extendable Hopper ") ||
-                    (mesh.name.StartsWith("Hopper Extension Crown") &&
-                     root.InverseTransformPoint(mesh.bounds.center).z > 0.30f))
-                    mesh.transform.SetParent(frame, true);
+                if (part.name.StartsWith("Overboard Decal <", System.StringComparison.Ordinal) ||
+                    (part.TryGetComponent<MeshRenderer>(out var mesh) && RidesOnExtension(root, mesh)))
+                    part.SetParent(frame, true);
             }
             frame.localPosition -= Vector3.forward * Travel;
+            Net?.BeginStep(frame.localPosition.z);
             var body = carriage.AddComponent<Rigidbody>();
             body.mass = 2.5f;
             body.interpolation = chassis.interpolation;
@@ -48,6 +77,14 @@ namespace PiratePack.Rebuilt.Undertow
                 panel.size = size;
             }
             Panel(new Vector3(0, 0.38f, 0), new Vector3(0.735f, 0.36f, 0.025f));
+            // The deployed roller drops below the front panel. Continue its
+            // contact face down the rail so the carriage cannot cross the roller
+            // and trap it outside. Leave the opening clear for fuel and the field.
+            var stop = carriage.AddComponent<BoxCollider>();
+            stop.center = new Vector3(0f, 0.12f, 0f);
+            stop.size = new Vector3(0.48f, 0.20f, 0.025f);
+            stop.excludeLayers = ~(1 << carriage.layer);
+            stop.sharedMaterial = ContactMaterial;
             foreach (float x in new[] { -0.36f, 0.36f })
                 Panel(new Vector3(x, 0.39f, -0.275f), new Vector3(0.018f, 0.34f, 0.56f));
 
@@ -86,8 +123,11 @@ namespace PiratePack.Rebuilt.Undertow
             frictionCombine = PhysicMaterialCombine.Minimum
         };
 
+        public float FrontPosition => Mathf.Clamp(slide.transform.localPosition.z, Front - Travel, Front);
+
         public void Update()
         {
+            Net?.BeginStep(FrontPosition);
             // InteractionRoller adds its solid cores in Start. Wait until all
             // Start callbacks have run before filtering internal contacts.
             if (!contactsConfigured)

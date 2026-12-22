@@ -5,7 +5,7 @@
 **Java project:** `C:\Users\ethmo\Repos\Overboard`  
 **Primary source:** `src/main/java/frc/robot/`  
 **Target game:** 2026 Rebuilt (confirmed by the Overboard README, `RobotConfig`, and 2026 Rebuilt field layout)  
-**Canonical Unity robot folder:** `Assets/Prefabs/Games/Rebuilt/Robots/Mods/PiratePack/Undertow/`
+**Canonical Unity robot folder:** `Assets/Prefabs/Games/Rebuilt/Robots/Mods/Pirate Pack/Undertow/`
 
 ## Identity and source inventory
 
@@ -18,7 +18,7 @@
 | Controller layout | Java uses driver and operator Xbox controllers; bindings below |
 | Reference implementation | `Overboard/src/main/java/frc/robot/` |
 | Framework base class | Unity target should use `Games.Rebuilt.Robots.RebuiltRobotBase`; the prefab is not yet established |
-| Unity robot-specific assets | Drive and mechanism scripts are in `Scripts/`. The optimized assembly is in [Models/Undertow.fbx](../Assets/Prefabs/Games/Rebuilt/Robots/Mods/PiratePack/Undertow/Models/Undertow.fbx). Prefab wiring is pending. |
+| Unity robot-specific assets | Drive and mechanism scripts are in `../Undertow Scripts/`. The optimized assembly is in [Models/Undertow.fbx](../Assets/Prefabs/Games/Rebuilt/Robots/Mods/Pirate%20Pack/Undertow/Models/Undertow.fbx). The mod references `Undertow.prefab`. |
 
 ## Java-to-Unity parity checklist
 

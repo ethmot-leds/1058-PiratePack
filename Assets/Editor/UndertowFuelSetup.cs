@@ -4,14 +4,12 @@ using Games.Rebuilt.GamePieceSystem;
 using PiratePack.Rebuilt.Undertow;
 using RobotFramework.Components;
 using UnityEditor;
+using static PiratePackPaths;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 
 internal static class UndertowFuelSetup
 {
-    private const string Folder = "Assets/Prefabs/Games/Rebuilt/Robots/Mods/PiratePack/Undertow";
-    private const string PrefabPath = Folder + "/Undertow.prefab";
-    private const string ScenePath = Folder + "/Undertow Practice.unity";
 
     [MenuItem("Tools/Modding/Install Undertow Fuel Mechanisms %#F9")]
     private static void Install()
@@ -20,20 +18,20 @@ internal static class UndertowFuelSetup
             !EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
             return;
 
-        var prefab = PrefabUtility.LoadPrefabContents(PrefabPath);
+        var prefab = PrefabUtility.LoadPrefabContents(UndertowPrefab);
         try
         {
             WireRobot(prefab);
             if (!prefab.GetComponent<RebuiltRobotGamePieceController>())
                 prefab.AddComponent<RebuiltRobotGamePieceController>();
-            PrefabUtility.SaveAsPrefabAsset(prefab, PrefabPath);
+            PrefabUtility.SaveAsPrefabAsset(prefab, UndertowPrefab);
         }
         finally
         {
             PrefabUtility.UnloadPrefabContents(prefab);
         }
 
-        var scene = EditorSceneManager.OpenScene(ScenePath);
+        var scene = EditorSceneManager.OpenScene(UndertowPractice);
         var practiceRobot = scene.GetRootGameObjects().Single(root => root.name == "Undertow Practice Robot");
         var model = practiceRobot.transform.Find("V4 Top Level") ?? practiceRobot.transform
             .Cast<Transform>().Single(child => child.GetComponentInChildren<MeshRenderer>(true));
@@ -127,7 +125,7 @@ internal static class UndertowFuelSetup
         controls.ApplyModifiedPropertiesWithoutUndo();
     }
 
-    private static RollerGroup AddGroup(Transform parent, Renderer[] surfaces, Transform robot, bool flip, bool shooter = false, bool intake = false)
+    internal static RollerGroup AddGroup(Transform parent, Renderer[] surfaces, Transform robot, bool flip, bool shooter = false, bool intake = false)
     {
         var group = GetOrAdd<RollerGroup>(parent.gameObject);
         var data = new SerializedObject(group);

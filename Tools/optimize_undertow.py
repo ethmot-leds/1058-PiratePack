@@ -1,4 +1,4 @@
-"""Convert the Onshape assembly GLB in undertow.zip into a lighter Unity FBX.
+"""Convert an Onshape GLB or the original undertow.zip into a lighter Unity FBX.
 
 Run via Blender in background mode with --python-exit-code 1 --python
 Tools/optimize_undertow.py -- <archive> <output.fbx>.
@@ -34,12 +34,15 @@ def bounds(objects):
 
 def main(archive_path, output_path):
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    with tempfile.TemporaryDirectory(prefix="undertow-cad-") as scratch:
-        source = Path(scratch) / "Undertow.glb"
-        with zipfile.ZipFile(archive_path) as archive:
-            with archive.open("V4 Top Level.glb") as original, source.open("wb") as copy:
-                shutil.copyfileobj(original, copy)
-        bpy.ops.import_scene.gltf(filepath=str(source), merge_vertices=True)
+    if Path(archive_path).suffix.lower() == ".glb":
+        bpy.ops.import_scene.gltf(filepath=str(Path(archive_path).resolve()), merge_vertices=True)
+    else:
+        with tempfile.TemporaryDirectory(prefix="undertow-cad-") as scratch:
+            source = Path(scratch) / "Undertow.glb"
+            with zipfile.ZipFile(archive_path) as archive:
+                with archive.open("V4 Top Level.glb") as original, source.open("wb") as copy:
+                    shutil.copyfileobj(original, copy)
+            bpy.ops.import_scene.gltf(filepath=str(source), merge_vertices=True)
 
     objects = [obj for obj in bpy.context.scene.objects if obj.type == "MESH"]
     if not objects:
@@ -60,7 +63,8 @@ def main(archive_path, output_path):
     for index, (original, instances) in enumerate(groups.items(), 1):
         obj = instances[0]
         # The team numbers are modeled into the bumper fabric surfaces.
-        if any(instance.name.split(".")[0] in {"Fabric Left", "Fabric Right"}
+        if any(instance.name.split(".")[0] in {"Fabric Left", "Fabric Right"} or
+               (instance.parent and instance.parent.name.startswith("Overboard Decal"))
                for instance in instances):
             continue
         count = triangle_count(original)

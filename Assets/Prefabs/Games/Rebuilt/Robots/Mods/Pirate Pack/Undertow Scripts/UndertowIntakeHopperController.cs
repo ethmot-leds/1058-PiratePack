@@ -1,14 +1,11 @@
+using System.Collections.Generic;
 using RobotFramework.Components;
-using MoSimCore.BaseClasses.GameManagement;
-using MoSimCore.Enums;
 using UnityEngine;
 
 namespace PiratePack.Rebuilt.Undertow
 {
     /// <summary>
-    /// Configurable intake-pivot and hopper-conveyor behavior for Undertow.
-    /// Assign the pivot joint and roller groups on the robot prefab, then tune the
-    /// heights and RPM values against the finished model.
+    /// Intake pivot, roller control and assisted fuel handling for both robots.
     /// </summary>
     public sealed class UndertowIntakeHopperController : MonoBehaviour
     {
@@ -43,6 +40,9 @@ namespace PiratePack.Rebuilt.Undertow
         [SerializeField, Range(-45f, 0f)] private float startingAngle = -28f;
         [Tooltip("Intake angle while shooting or stowed after the first deployment.")]
         [SerializeField] private float retractedHeight;
+        [Tooltip("Intake lift speed while funneling fuel during shooting, in degrees per second.")]
+        [SerializeField, Min(1f)] private float shootingLiftSpeed = 65f;
+        private float? liftTarget;
         [Tooltip("Unity angle for the Java middle intake position.")]
         [SerializeField] private float middleHeight;
         [Tooltip("Deployed angle in degrees from the assembled pose. Negative values reverse travel.")]
@@ -57,18 +57,34 @@ namespace PiratePack.Rebuilt.Undertow
         [SerializeField, Range(0f, 0.35f)] private float suctionReach = 0.105f;
         [SerializeField, Range(0.5f, 5f)] private float suctionSpeed = 1.1f;
         private readonly Collider[] nearby = new Collider[32];
-        private readonly System.Collections.Generic.List<Rigidbody> lifting = new System.Collections.Generic.List<Rigidbody>();
+        private enum PickupStage { UnderRoller, Lift, ThroughGate, Release }
+        private struct Pickup
+        {
+            public Rigidbody ball;
+            public PickupStage stage;
+            public float started;
+        }
+        private readonly List<Pickup> activePickups = new();
         private int fuelMask;
         private Transform mouth;
         private InteractionRoller outerRoller;
-        private BoxCollider intakeGate, feedGate;
+        // Robot-local face of the gate used by the editor preload layout.
+        public const float FeedGateFace = -0.20f;
+        public const float NetGateFace = 0.012f;
+        private BoxCollider intakeGate, feedGate, shelf;
+        private readonly Collider[] contents = new Collider[80];
+        private readonly List<(Rigidbody ball, SphereCollider sphere, float radius)> compressed = new();
+        private float pressure;
+        internal float HopperFront => hopperSlide == null ? 0.325f : Mathf.Max(0.325f, hopperSlide.FrontPosition - 0.10f);
         private Collider rollerCore;
-        private readonly System.Collections.Generic.List<Collider> ballColliders = new System.Collections.Generic.List<Collider>();
+        private float liftStart;
+        private readonly List<Collider> ballColliders = new();
 
         [Header("Hopper conveyor")]
         [SerializeField] private RollerGroup hopperConveyor;
         [Tooltip("Low forward speed used to retain game pieces while intaking. The Java reference currently uses zero output.")]
-        [SerializeField] private float hopperIntakeRpm;
+        [SerializeField] private float hopperIntakeRpm = 100f;
+        [SerializeField, Range(0f, 0.12f)] private float maxCompression = 0.02f;
         [SerializeField] private float hopperFeedRpm = 3000f;
         [SerializeField] private float hopperReverseRpm = -600f;
 
@@ -83,7 +99,8 @@ namespace PiratePack.Rebuilt.Undertow
         private Quaternion restRotation;
         private float displayUntil;
         private float? angleOverride;
-        private const string AngleKey = "PiratePack.Undertow.DeployedAngle";
+        [SerializeField] private string robotName = "Undertow";
+        private string AngleKey => $"PiratePack.{robotName}.DeployedAngle";
         private float DeployedAngle => angleOverride ?? deployedHeight;
 
         private void Start()
@@ -94,13 +111,55 @@ namespace PiratePack.Rebuilt.Undertow
                 mouth = intakePivot.transform.Find("Fuel Roller 1");
                 if (mouth) outerRoller = mouth.GetComponent<InteractionRoller>();
                 fuelMask = LayerMask.GetMask("GamePiece1");
+                // Meet a rolling ball below its equator, before it can wedge
+                // under the bumper. Keep normal chassis clearance over field bumps.
+                var chassis = pivotJoint.connectedBody;
+                var bumper = GetComponent<BoxCollider>();
+                // Begin lifting before the ball hits the bumper, even when
+                // the deployed roller swings back toward the chassis.
+                liftStart = bumper.center.z + bumper.size.z * 0.5f + 0.09f;
+                var centerOfMass = chassis.centerOfMass;
+                // Allow for a pitched approach off the bump. Only fuel sees
+                // this extension below the wheel plane, never carpet or robots.
+                var skirt = AddHopperWall(new Vector3(bumper.center.x, 0f, bumper.center.z),
+                    new Vector3(bumper.size.x + 0.008f, 0.244f, bumper.size.z + 0.008f));
+                if (!fuelGlide)
+                    fuelGlide = new PhysicMaterial("Undertow fuel glide")
+                    {
+                        dynamicFriction = 0f, staticFriction = 0f, bounciness = 0f,
+                        frictionCombine = PhysicMaterialCombine.Minimum,
+                        bounceCombine = PhysicMaterialCombine.Minimum
+                    };
+                skirt.sharedMaterial = fuelGlide;
+                chassis.centerOfMass = centerOfMass;
+                foreach (var wheel in GetComponentsInChildren<WheelCollider>())
+                    wheel.excludeLayers |= fuelMask | LayerMask.GetMask("GamePieceAlt");
                 // The CAD hopper has no collision surfaces above the chassis.
                 // Overlap the chassis floor and corners. Incoming balls alone
                 // pass through the front gate while the rollers guide them in.
-                intakeGate = AddHopperWall(new Vector3(0f, 0.41f, 0.345f), new Vector3(0.72f, 0.30f, 0.04f));
-                feedGate = AddHopperWall(new Vector3(0f, 0.41f, -0.16f), new Vector3(0.72f, 0.30f, 0.04f));
-                foreach (float x in new[] { -0.34f, 0.34f })
-                    AddHopperWall(new Vector3(x, 0.41f, 0.09f), new Vector3(0.04f, 0.30f, 0.55f));
+                intakeGate = AddHopperWall(new Vector3(0f, 0.46f, 0.345f), new Vector3(0.72f, 0.40f, 0.035f));
+                shelf = AddHopperWall(new Vector3(0f, 0.265f, 0.38f), new Vector3(0.65f, 0.02f, 0.01f));
+                shelf.sharedMaterial = fuelGlide;
+                // Undertow's indexer occupies the space behind the net. Seal the
+                // full stack, overlapping the rear binding and both side walls.
+                // Only a ball captured by a free cannon may travel under this wall.
+                if (transform.Find("Hopper Net"))
+                {
+                    const float rear = -0.18f, lip = 0.055f;
+                    feedGate = AddHopperWall(new Vector3(0f, 0.445f, NetGateFace - 0.025f),
+                        new Vector3(0.68f, 0.39f, 0.05f));
+                    feedGate.sharedMaterial = fuelGlide;
+                    AddHopperWall(new Vector3(0f, 0.615f, (rear + lip) / 2f),
+                        new Vector3(0.68f, 0.05f, lip - rear));
+                }
+                else
+                {
+                    feedGate = AddHopperWall(new Vector3(0f, 0.41f, FeedGateFace - 0.02f),
+                        new Vector3(0.72f, 0.30f, 0.04f));
+                    AddHopperWall(new Vector3(0f, 0.62f, -0.12f), new Vector3(0.68f, 0.28f, 0.12f));
+                }
+                foreach (float x in new[] { -0.321f, 0.321f })
+                    AddHopperWall(new Vector3(x, 0.46f, 0.195f), new Vector3(0.04f, 0.40f, 0.87f));
                 restRotation = pivotJoint.transform.localRotation;
                 hopperSlide = new UndertowHopperSlide(pivotJoint.connectedBody, intakePivot.transform, mouth);
                 if (!Application.isEditor && PlayerPrefs.HasKey(AngleKey))
@@ -131,20 +190,108 @@ namespace PiratePack.Rebuilt.Undertow
         private void FixedUpdate()
         {
             hopperSlide?.Update();
+            if (intakeGate) UpdatePacking();
             ApplyIntakeHeight();
             ApplyConveyorState();
-            if (feedGate) feedGate.enabled = conveyorState != ConveyorState.Feed;
+            if (feedGate) feedGate.enabled = hopperSlide.Net != null || conveyorState != ConveyorState.Feed;
             if (intakeGate) intakeGate.enabled = intakeRollerState != IntakeRollerState.Reverse;
             AssistPickup();
         }
 
+        private void OnDestroy() => hopperSlide?.Net?.Dispose();
+
         private void OnDisable()
         {
+            for (int i = compressed.Count - 1; i >= 0; i--) Restore(i);
             ClearPickup();
             if (outerRoller) outerRoller.enabled = true;
             if (feedGate) feedGate.enabled = true;
             if (intakeGate) intakeGate.enabled = true;
         }
+
+        private void Restore(int index)
+        {
+            var entry = compressed[index];
+            if (entry.sphere) entry.sphere.radius = entry.radius;
+            compressed.RemoveAt(index);
+        }
+
+        internal void ReleaseCompression(Rigidbody ball)
+        {
+            for (int i = compressed.Count - 1; i >= 0; i--)
+                if (compressed[i].ball == ball) Restore(i);
+        }
+
+        private bool Inside(Rigidbody ball)
+        {
+            if (!ball || ball.isKinematic || !ball.gameObject.activeInHierarchy) return false;
+            var p = transform.InverseTransformPoint(ball.position);
+            return Mathf.Abs(p.x) < 0.32f && p.y > 0.32f && p.y < 0.65f &&
+                   p.z > -0.14f && p.z < HopperFront;
+        }
+
+        private void UpdatePacking()
+        {
+            float front = HopperFront;
+            intakeGate.center = new Vector3(0f, 0.46f, front + 0.0175f);
+            float length = Mathf.Max(0.01f, front - 0.38f);
+            shelf.center = new Vector3(0f, 0.265f, 0.38f + length * 0.5f);
+            shelf.size = new Vector3(0.65f, 0.02f, length);
+
+            int hits = Physics.OverlapBoxNonAlloc(transform.TransformPoint(0f, 0.48f, 0.23f),
+                new Vector3(0.32f, 0.17f, 0.37f), contents, transform.rotation, fuelMask, QueryTriggerInteraction.Ignore);
+            int held = 0;
+            for (int i = 0; i < hits; i++)
+            {
+                var ball = contents[i].attachedRigidbody;
+                if (!Inside(ball) || !ball.CompareTag("Fuel")) continue;
+                held++;
+                if (hopperSlide.Net != null && ball.detectCollisions)
+                {
+                    float radius = 0.075f * (1f - maxCompression * pressure);
+                    hopperSlide.Net.Press(transform.InverseTransformPoint(ball.position), radius);
+                }
+                if (conveyorState == ConveyorState.Intake)
+                {
+                    float speed = Vector3.Dot(ball.velocity - pivotJoint.connectedBody.GetPointVelocity(ball.position), transform.forward);
+                    DriveFuel(ball, -transform.forward * Mathf.Clamp(speed + 0.45f, 0f, 5f * Time.fixedDeltaTime));
+                }
+                if (pressure == 0f) continue;
+                bool tracked = false;
+                foreach (var entry in compressed)
+                    if (entry.ball == ball) { tracked = true; break; }
+                if (tracked) continue;
+                ball.GetComponentsInChildren(false, ballColliders);
+                foreach (var col in ballColliders)
+                    if (col is SphereCollider sphere && !col.isTrigger && col.attachedRigidbody == ball)
+                        compressed.Add((ball, sphere, sphere.radius));
+            }
+            // Approximate foam compliance under load. Keep both contact layers
+            // proportional and return field fuel to its original size on exit.
+            pressure = Mathf.MoveTowards(pressure, Mathf.InverseLerp(16f, 38f, held), 2f * Time.fixedDeltaTime);
+            hopperSlide.Net?.Settle();
+            for (int i = compressed.Count - 1; i >= 0; i--)
+            {
+                var entry = compressed[i];
+                if (!entry.sphere || !Inside(entry.ball) || pressure == 0f) Restore(i);
+                else
+                {
+                    float radius = entry.radius * (1f - maxCompression * pressure);
+                    if (entry.sphere.radius != radius) entry.sphere.radius = radius;
+                }
+            }
+        }
+
+        // Rollers exchange momentum with the chassis. Without the reaction
+        // impulse, a stalled lift pushes the entire robot up through the net.
+        private void DriveFuel(Rigidbody ball, Vector3 deltaVelocity)
+        {
+            Vector3 impulse = ball.mass * deltaVelocity;
+            ball.AddForce(impulse, ForceMode.Impulse);
+            pivotJoint.connectedBody.AddForceAtPosition(-impulse, ball.worldCenterOfMass, ForceMode.Impulse);
+        }
+
+        private static PhysicMaterial fuelGlide;
 
         private BoxCollider AddHopperWall(Vector3 center, Vector3 size)
         {
@@ -158,91 +305,126 @@ namespace PiratePack.Rebuilt.Undertow
         private void SetGatePassage(Rigidbody ball, bool allow)
         {
             if (!ball || !intakeGate) return;
-            // InteractionRoller builds its core in Start, after some controllers.
             if (!rollerCore && mouth) rollerCore = mouth.Find("Wheel_InternalCore")?.GetComponent<Collider>();
             ball.GetComponentsInChildren(false, ballColliders);
             foreach (var col in ballColliders)
                 if (col.attachedRigidbody == ball && !col.isTrigger)
                 {
                     Physics.IgnoreCollision(intakeGate, col, allow);
+                    Physics.IgnoreCollision(shelf, col, allow);
                     if (rollerCore) Physics.IgnoreCollision(rollerCore, col, allow);
                 }
         }
 
         private void ClearPickup()
         {
-            foreach (var ball in lifting) SetGatePassage(ball, false);
-            lifting.Clear();
+            foreach (var item in activePickups) SetGatePassage(item.ball, false);
+            activePickups.Clear();
         }
 
         private void AssistPickup()
         {
             // The roller-to-floor gap is smaller than a rigid fuel ball.
             // Use the guided motion alone to simulate compression during pickup.
+            bool robotEnabled = RobotControls.RobotEnabled;
             bool assisted = suctionReach > 0f && intakeRollerState == IntakeRollerState.Intake &&
-                intakePosition == IntakePosition.Deployed && BaseGameManager.Instance &&
-                BaseGameManager.Instance.RobotState == RobotState.Enabled;
-            if (outerRoller) outerRoller.enabled = !assisted;
-            if (!mouth || !pivotJoint.connectedBody || !assisted)
+                intakePosition == IntakePosition.Deployed && robotEnabled;
+            if (outerRoller) outerRoller.enabled = !assisted && activePickups.Count == 0;
+            if (!mouth || !pivotJoint.connectedBody || !robotEnabled ||
+                intakeRollerState == IntakeRollerState.Reverse)
             {
                 ClearPickup();
                 return;
             }
 
             Vector3 tip = transform.InverseTransformPoint(mouth.position);
-            if (tip.y > 0.23f || tip.z < 0.45f)
-            {
-                ClearPickup();
-                return;
-            }
+            bool accepting = assisted && tip.y <= 0.27f && tip.z >= 0.45f;
+            if (!accepting && activePickups.Count == 0) return;
 
+            var chassis = pivotJoint.connectedBody;
+            float approach = Mathf.Max(0f, Vector3.Dot(chassis.velocity, transform.forward));
+            float reach = suctionReach + Mathf.Min(0.09f, approach * 0.022f);
             Vector3 center = new Vector3(0f, 0.10f, tip.z);
-            int count = Physics.OverlapBoxNonAlloc(transform.TransformPoint(center),
-                new Vector3(0.27f, 0.11f, suctionReach), nearby, transform.rotation,
-                fuelMask, QueryTriggerInteraction.Ignore);
+            int count = accepting ? Physics.OverlapBoxNonAlloc(transform.TransformPoint(center),
+                new Vector3(0.27f, 0.13f, reach + 0.035f), nearby, transform.rotation,
+                fuelMask, QueryTriggerInteraction.Ignore) : 0;
             for (int i = 0; i < count; ++i)
             {
                 var ball = nearby[i].attachedRigidbody;
-                if (!ball || ball.isKinematic || !ball.CompareTag("Fuel") || lifting.Contains(ball)) continue;
+                if (!ball || ball.isKinematic || !ball.CompareTag("Fuel")) continue;
                 var p = transform.InverseTransformPoint(ball.position);
-                if (Mathf.Abs(p.x) <= 0.25f && p.y < tip.y && p.z > 0.4f && p.z <= tip.z + suctionReach)
+                if (Mathf.Abs(p.x) <= 0.25f && p.y < 0.18f && p.z > 0.4f && p.z <= tip.z + reach)
                 {
+                    bool busy = false;
+                    foreach (var item in activePickups)
+                    {
+                        if (!item.ball) continue;
+                        var other = transform.InverseTransformPoint(item.ball.position);
+                        if (item.ball == ball || (other.y < 0.22f && other.z < p.z && other.z > 0.37f &&
+                            Mathf.Abs(other.x - p.x) < 0.14f)) { busy = true; break; }
+                    }
+                    if (busy) continue;
                     SetGatePassage(ball, true);
-                    lifting.Add(ball);
+                    activePickups.Add(new Pickup { ball = ball, started = Time.fixedTime });
                 }
             }
 
-            for (int i = lifting.Count - 1; i >= 0; --i)
+            for (int i = activePickups.Count - 1; i >= 0; --i)
             {
-                var ball = lifting[i];
+                var item = activePickups[i];
+                var ball = item.ball;
                 if (!ball || !ball.gameObject.activeInHierarchy || ball.isKinematic)
                 {
                     SetGatePassage(ball, false);
-                    lifting.RemoveAt(i);
+                    activePickups.RemoveAt(i);
                     continue;
                 }
                 Vector3 p = transform.InverseTransformPoint(ball.position);
-                if (p.z < 0.22f || p.z > tip.z + suctionReach + 0.08f || Mathf.Abs(p.x) > 0.30f ||
-                    p.y < -0.05f || p.y > 0.44f)
+                float age = Time.fixedTime - item.started;
+                if (p.z < 0.235f || p.z > Mathf.Max(0.78f, tip.z + reach + 0.02f) || Mathf.Abs(p.x) > 0.31f ||
+                    p.y < -0.05f || p.y > 0.54f || age > 1.65f ||
+                    (item.stage == PickupStage.Release && p.z > 0.59f))
                 {
                     SetGatePassage(ball, false);
-                    lifting.RemoveAt(i);
+                    activePickups.RemoveAt(i);
                     continue;
                 }
-                // Stay on the floor until the ball passes under the outer roller.
-                // The chassis front is at z=.395 and the fuel radius is .075 m.
-                Vector3 goal;
-                if (p.z > tip.z - 0.06f)
-                    goal = new Vector3(p.x, 0.075f, 0.43f);
-                else if (p.z > 0.41f && p.y < 0.41f)
-                    goal = new Vector3(p.x, 0.435f, 0.472f);
-                else
-                    goal = new Vector3(p.x, 0.425f, 0.19f);
-                var relative = Vector3.ClampMagnitude((goal - p) * 14f, suctionSpeed);
+                // Advance once per stage. A bounce off a neighbour must not
+                // drive an already rising ball back down against the bumper.
+                if (item.stage == PickupStage.UnderRoller && p.z <= Mathf.Max(liftStart, tip.z - 0.055f))
+                    item.stage = PickupStage.Lift;
+                if (item.stage == PickupStage.Lift && p.y >= 0.36f)
+                {
+                    SetGatePassage(ball, false);
+                    item.stage = PickupStage.ThroughGate;
+                }
+                if (item.stage == PickupStage.ThroughGate && age > 1.1f)
+                {
+                    activePickups.RemoveAt(i);
+                    continue;
+                }
+                // Finish a committed transfer on release. Back out an uncommitted
+                // ball or a stalled pickup instead of pinning it against the gate.
+                if ((!accepting && item.stage == PickupStage.UnderRoller) ||
+                    (age > 1.1f && p.z > 0.325f)) item.stage = PickupStage.Release;
+                activePickups[i] = item;
+                float x = Mathf.Clamp(p.x, -0.235f, 0.235f);
+                Vector3 goal = item.stage switch
+                {
+                    PickupStage.UnderRoller => new Vector3(x, 0.075f, 0.43f),
+                    PickupStage.Lift => new Vector3(x, 0.435f, 0.46f),
+                    PickupStage.ThroughGate => new Vector3(x, 0.415f, 0.19f),
+                    _ => new Vector3(x, p.z < 0.46f ? 0.41f : 0.075f, 0.72f)
+                };
+                // Match chassis speed before reaching the bumper, then ease
+                // back to the lower transfer speed inside the hopper.
+                bool entering = item.stage == PickupStage.UnderRoller || item.stage == PickupStage.Lift;
+                float limit = entering ? suctionSpeed * 2.1f + approach * 0.45f : suctionSpeed * 1.45f;
+                var relative = Vector3.ClampMagnitude((goal - p) * (entering ? 32f : 18f), limit);
                 var velocity = pivotJoint.connectedBody.GetPointVelocity(ball.position)
                     + transform.TransformDirection(relative) - Physics.gravity * Time.fixedDeltaTime;
-                ball.AddForce(Vector3.ClampMagnitude(velocity - ball.velocity, 42f * Time.fixedDeltaTime),
-                    ForceMode.VelocityChange);
+                float acceleration = entering ? 85f + 28f * approach : 42f;
+                DriveFuel(ball, Vector3.ClampMagnitude(velocity - ball.velocity, acceleration * Time.fixedDeltaTime));
             }
         }
 
@@ -327,7 +509,7 @@ namespace PiratePack.Rebuilt.Undertow
         {
             if (!pivotJoint || Time.unscaledTime >= displayUntil) return;
             GUI.Box(new Rect(16, 100, 330, 52),
-                $"Undertow intake   Deployed {DeployedAngle:0.#}°   Actual {ActualAngle:0.#}°\n" +
+                $"{robotName} intake   Deployed {DeployedAngle:0.#}Â°   Actual {ActualAngle:0.#}Â°\n" +
                 "[ / ] adjust     Backslash resets     Hold Shift to deploy");
         }
 
@@ -371,9 +553,22 @@ namespace PiratePack.Rebuilt.Undertow
 
             if (Application.isEditor && InspectorAngle.HasValue)
                 target = InspectorAngle.Value;
-            var manager = BaseGameManager.Instance;
-            if (manager == null || manager.RobotState != RobotState.Enabled)
+            bool robotEnabled = RobotControls.RobotEnabled;
+            if (!robotEnabled)
                 target = stowed;
+
+            // Continue the controlled lift on release, but allow deploy and manual override immediately.
+            bool raisingIntake = intakePosition == IntakePosition.Shooting ||
+                           (liftTarget.HasValue && intakePosition == IntakePosition.Retracted);
+            if (raisingIntake && robotEnabled &&
+                !(Application.isEditor && InspectorAngle.HasValue))
+            {
+                float goal = target;
+                target = Mathf.MoveTowards(liftTarget ?? ActualAngle, goal, shootingLiftSpeed * Time.fixedDeltaTime);
+                liftTarget = target;
+                if (target == goal && intakePosition == IntakePosition.Retracted) liftTarget = null;
+            }
+            else liftTarget = null;
 
             pivotJoint.targetRotation = Quaternion.AngleAxis(-target, Vector3.right);
         }

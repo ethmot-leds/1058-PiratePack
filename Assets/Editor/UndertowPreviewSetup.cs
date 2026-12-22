@@ -6,6 +6,7 @@ using PiratePack.Rebuilt.Undertow;
 using RobotFramework.Components;
 using RobotFramework.Controllers.Drivetrain;
 using UnityEditor;
+using static PiratePackPaths;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -13,9 +14,7 @@ using UnityEngine.SceneManagement;
 
 internal static class UndertowPreviewSetup
 {
-    private const string Folder = "Assets/Prefabs/Games/Rebuilt/Robots/Mods/PiratePack/Undertow";
-    private const string PrefabPath = Folder + "/Undertow.prefab";
-    private const string ScenePath = Folder + "/Undertow Preview.unity";
+    private const string PreviewScene = Undertow + "Undertow Preview.unity";
 
     [MenuItem("Tools/Modding/Open Undertow Preview")]
     private static void OpenPreview()
@@ -23,19 +22,20 @@ internal static class UndertowPreviewSetup
         if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
             return;
 
-        if (AssetDatabase.LoadAssetAtPath<SceneAsset>(ScenePath))
+        if (AssetDatabase.LoadAssetAtPath<SceneAsset>(PreviewScene))
         {
-            EditorSceneManager.OpenScene(ScenePath);
+            EditorSceneManager.OpenScene(PreviewScene);
             FrameRobot();
             return;
         }
 
-        var model = AssetDatabase.LoadAssetAtPath<GameObject>(Folder + "/Models/Undertow.fbx");
+        var model = AssetDatabase.LoadAssetAtPath<GameObject>(UndertowModel);
         if (!model)
             throw new InvalidOperationException("Import Undertow.fbx before creating the preview.");
 
         var preview = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
         var robot = new GameObject("Undertow");
+        robot.tag = "BlueRobot";
         // The Rebuilt components expect a live match. The preview is for inspecting
         // the model and serialized component references in the Unity editor.
         robot.SetActive(false);
@@ -65,7 +65,7 @@ internal static class UndertowPreviewSetup
         SetReference(mechanisms, "intakeRollers", AddRollers(intake));
         SetReference(mechanisms, "hopperConveyor", AddRollers(hopper));
 
-        var prefab = PrefabUtility.SaveAsPrefabAsset(robot, PrefabPath);
+        var prefab = PrefabUtility.SaveAsPrefabAsset(robot, UndertowPrefab);
         if (!prefab)
             throw new InvalidOperationException("Unity could not save the Undertow prefab.");
         // Keep a visible model instance in the preview and the component rig
@@ -84,7 +84,7 @@ internal static class UndertowPreviewSetup
             camera.transform.position = bounds.center + new Vector3(1.6f, 1.15f, -1.8f);
             camera.transform.LookAt(bounds.center);
         }
-        EditorSceneManager.SaveScene(preview, ScenePath);
+        EditorSceneManager.SaveScene(preview, PreviewScene);
         FrameRobot();
     }
 

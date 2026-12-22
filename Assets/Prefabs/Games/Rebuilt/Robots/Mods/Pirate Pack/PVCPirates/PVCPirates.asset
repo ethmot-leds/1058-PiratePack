@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   teamNumber: 1058
   teamName: PVC Pirates
-  robotImage: {fileID: 0}
+  robotImage: {fileID: 21300000, guid: 44cdf986e44a6a7458820f368b0d73b9, type: 3}
   mainRobot:
     displayName: Undertow
     robotPrefab: {fileID: 5678805060935467501, guid: f750ba851c9dfc140ae86a1aa7f276b0,
@@ -25,8 +25,15 @@ MonoBehaviour:
       type: 3}
     preloadGamePiece: {fileID: 2886892246794840118, guid: 96adc4350dc09d942b6bf56af73710ca,
       type: 3}
-    tutorialCards:
-    - {fileID: 6679738110552289191, guid: 346077151f966be469dfb3be923f48f2, type: 3}
-    - {fileID: 2274995891765006519, guid: 32cd76779f7ac624cb624022b695d4c5, type: 3}
-    - {fileID: 1756213460904052939, guid: f61cc2eb04f35604ea86fe12dbe0b97d, type: 3}
-  alternateRobots: []
+    tutorialCards: []
+  alternateRobots:
+  - displayName: Overboard
+    robotPrefab: {fileID: 6385549803884948678, guid: 408284e1090fb4843be2380e1692618d,
+      type: 3}
+    mainMenuPrefab: {fileID: 9214422315839681655, guid: 4b7ceb6f80e7a754abfa70be762eebfb,
+      type: 3}
+    spawnSelectionPrefab: {fileID: 3583767400464263343, guid: 9700e566e6a17974cac4767f851b609d,
+      type: 3}
+    preloadGamePiece: {fileID: 2886892246794840118, guid: 96adc4350dc09d942b6bf56af73710ca,
+      type: 3}
+    tutorialCards: []

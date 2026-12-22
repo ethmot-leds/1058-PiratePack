@@ -1,0 +1,28 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 01ffd97bda344b518d04b8600ee71ef6, type: 3}
+  m_Name: Pirate Pack_WorkshopMetadata
+  m_EditorClassIdentifier: 
+  modpack: {fileID: 11400000, guid: 49a3397a1c329874b8e5a6a0e08be8ca, type: 2}
+  title: Pirate Pack
+  description: This pack contains 1058's two onseason robots, Undertow and Overboard.
+  previewImage: {fileID: 2800000, guid: 0f086bc9d175b8a4d8329f176aa8eefb, type: 3}
+  tags:
+  - Rebuilt
+  - 1058
+  - PVC Pirates
+  - Undertow
+  - Overboard
+  - 2026
+  visibility: 1
+  publishedFileId: 3856957840
+  autoBumpPatchOnBuild: 0

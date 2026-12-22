@@ -10,14 +10,13 @@ using UnityEngine.InputSystem;
 namespace PiratePack.Rebuilt.Undertow
 {
     /// <summary>
-    /// Undertow's Java drivetrain behavior layered on Rebuilt's shared field-centric swerve controller.
-    /// Assign the action references on the Undertow prefab once its player-input map is finalized.
+    /// Field-centric swerve, heading lock and disabled braking for both Pirate Pack robots.
     /// </summary>
     [DefaultExecutionOrder(-100)]
     [RequireComponent(typeof(DriveController), typeof(RobotBase), typeof(PlayerInput))]
     public sealed class UndertowDriveController : MonoBehaviour
     {
-        private const float NormalMultiplier = 0.70f;
+        private const float NormalTurnMultiplier = 0.70f;
         private const float SlowMultiplier = 0.25f;
         private const float BumpMultiplier = 2.8f / (15.5f * 0.3048f);
 
@@ -26,11 +25,15 @@ namespace PiratePack.Rebuilt.Undertow
         [SerializeField] private Transform practiceHub;
         [SerializeField] private float shooterYaw = 180f;
         [SerializeField, Range(0.5f, 8f)] private float alignmentTolerance = 2f;
+        [SerializeField, Range(2f, 20f)] private float passAlignmentTolerance = 8f;
         private Rigidbody body;
+        private WheelCollider[] brakeWheels;
         private float? holdHeading;
         private float alignedTime;
         private bool shotRequested;
-        private bool missingHub;
+        private Vector3 previousTarget;
+        private bool previousPass;
+        private bool warnedMissingTarget;
 
         [Header("Driver actions")]
         [SerializeField] private InputActionReference slow;
@@ -54,6 +57,7 @@ namespace PiratePack.Rebuilt.Undertow
         {
             _drive = GetComponent<DriveController>();
             body = GetComponent<Rigidbody>();
+            brakeWheels = GetComponentsInChildren<WheelCollider>(true);
             _robot = GetComponent<RobotBase>();
             _playerInput = GetComponent<PlayerInput>();
             // The shipping game may predate the optional perspective reset hook.
@@ -64,7 +68,7 @@ namespace PiratePack.Rebuilt.Undertow
 
         private void Update()
         {
-            if (BaseGameManager.Instance == null || BaseGameManager.Instance.RobotState != RobotState.Enabled)
+            if (!RobotControls.RobotEnabled)
             {
                 _resetRequested = false;
                 return;
@@ -78,11 +82,18 @@ namespace PiratePack.Rebuilt.Undertow
                                (keyboard != null && keyboard.hKey.wasPressedThisFrame);
         }
 
+        private void Start()
+        {
+            // Practice has a follow camera instead of a driver-station camera.
+            if (_robot is EmptyRobotBase && autoAim) _resetRequested = true;
+        }
+
         // Called before drive input is consumed so the feeder and swerve
         // use the same heading error in each physics step.
-        public bool RequestHubShot(bool requested, out Vector3 target)
+        public bool RequestShot(bool requested, bool outsideAlliance, out Vector3 target, out bool zonePass)
         {
             target = default;
+            zonePass = outsideAlliance && !practiceHub;
             shotRequested = requested;
             if (!requested)
             {
@@ -93,19 +104,29 @@ namespace PiratePack.Rebuilt.Undertow
             if (practiceHub) target = practiceHub.position;
             else
             {
-                if (!autoAim || missingHub) return false;
+                if (!autoAim) { alignedTime = 0f; return false; }
                 try
                 {
-                    autoAim.SetDefaultMap(DefaultMap.Hub);
+                    if (zonePass) autoAim.SetPassMapClosest();
+                    else autoAim.SetDefaultMap(DefaultMap.Hub);
                     target = autoAim.GetCurrentTarget();
                 }
                 catch (System.Collections.Generic.KeyNotFoundException)
                 {
-                    missingHub = true;
-                    Debug.LogWarning("Undertow cannot shoot without an alliance hub target.", this);
-                    return false;
+                    target = default;
                 }
             }
+            if (target == Vector3.zero)
+            {
+                if (!warnedMissingTarget) Debug.LogWarning("Undertow is waiting for an alliance aim target.", this);
+                warnedMissingTarget = true;
+                alignedTime = 0f;
+                return false;
+            }
+            warnedMissingTarget = false;
+            if (zonePass != previousPass || target != previousTarget) alignedTime = 0f;
+            previousPass = zonePass;
+            previousTarget = target;
             var delta = target - body.position;
             delta.y = 0f;
             if (delta.sqrMagnitude < 0.01f)
@@ -114,25 +135,59 @@ namespace PiratePack.Rebuilt.Undertow
                 return false;
             }
             float heading = Mathf.Atan2(delta.x, delta.z) * Mathf.Rad2Deg - shooterYaw;
-            float error = HoldYaw(heading);
-            alignedTime = Mathf.Abs(error) <= alignmentTolerance && Mathf.Abs(body.angularVelocity.y) < 0.21f
+            float error = HoldYaw(heading, zonePass);
+            float tolerance = zonePass ? passAlignmentTolerance : alignmentTolerance;
+            // The hub's low turn-rate limit would otherwise delay passes until nearly centered.
+            float rateLimit = zonePass ? Mathf.Max(0.21f, tolerance * 5f * Mathf.Deg2Rad) : 0.21f;
+            alignedTime = Mathf.Abs(error) <= tolerance && Mathf.Abs(body.angularVelocity.y) < rateLimit
                 ? alignedTime + Time.fixedDeltaTime : 0f;
             return alignedTime >= 0.10f;
         }
 
-        private float HoldYaw(float heading)
+        private float HoldYaw(float heading, bool zonePass)
         {
             float error = Mathf.DeltaAngle(body.rotation.eulerAngles.y, heading);
             float rate = body.angularVelocity.y * Mathf.Rad2Deg;
-            _drive.TurnAssist(Mathf.Clamp(error * 5f - rate * 0.35f, -190f, 190f), true);
+            // Limit hub turns by the stopping distance remaining, then use
+            // yaw-rate feedback to settle inside the firing window.
+            float turn = zonePass
+                ? Mathf.Clamp(error * 5f - rate * 0.35f, -190f, 190f)
+                : HubTurnRate(error, rate);
+            _drive.TurnAssist(turn, true);
             return error;
+        }
+
+        private static float HubTurnRate(float error, float rate)
+        {
+            const float maxRate = 390f; // degrees per second
+            const float braking = 900f; // degrees per second squared
+            float limit = Mathf.Min(maxRate, Mathf.Sqrt(2f * braking * Mathf.Abs(error)));
+            return Mathf.Clamp(error * 13f - rate * 0.25f, -limit, limit);
+        }
+
+        private void BrakeOnGround()
+        {
+            if (body.isKinematic || body.IsSleeping()) return;
+            int contacts = 0;
+            foreach (var wheel in brakeWheels)
+                if (wheel && wheel.isGrounded) contacts++;
+            if (contacts == 0) return;
+
+            // The shared swerve controller uses passive rolling drag when
+            // disabled. Add bounded tire braking without freezing collisions.
+            float step = Time.fixedDeltaTime * contacts / brakeWheels.Length;
+            var planar = Vector3.ProjectOnPlane(body.velocity, Vector3.up);
+            body.AddForce(-Vector3.ClampMagnitude(planar, 10f * step), ForceMode.VelocityChange);
+            body.AddTorque(Vector3.up * Mathf.Clamp(-body.angularVelocity.y, -20f * step, 20f * step),
+                ForceMode.VelocityChange);
         }
 
         private void FixedUpdate()
         {
-            if (BaseGameManager.Instance == null || BaseGameManager.Instance.RobotState != RobotState.Enabled)
+            if (!RobotControls.RobotEnabled)
             {
                 holdHeading = null;
+                if (BaseGameManager.Instance) BrakeOnGround();
                 return;
             }
 
@@ -146,9 +201,9 @@ namespace PiratePack.Rebuilt.Undertow
             }
 
             bool slowHeld = Held(slow) || (keyboard != null && keyboard.leftCtrlKey.isPressed);
-            float multiplier = _bumpSlow ? BumpMultiplier : slowHeld ? SlowMultiplier : NormalMultiplier;
+            float multiplier = _bumpSlow ? BumpMultiplier : slowHeld ? SlowMultiplier : 1f;
             _drive.SetDriveMp(multiplier);
-            _drive.SetTurnMp(multiplier);
+            _drive.SetTurnMp(Mathf.Min(multiplier, NormalTurnMultiplier));
 
             if (Held(brake) || (keyboard != null && keyboard.bKey.isPressed))
             {
@@ -200,13 +255,7 @@ namespace PiratePack.Rebuilt.Undertow
             if (_robot.SelectedDevice != PlayerDevice.Keyboard || !_playerInput.inputIsActive)
                 return null;
 
-            foreach (var device in _playerInput.devices)
-            {
-                if (device is Keyboard keyboard)
-                    return keyboard;
-            }
-
-            return null;
+            return RobotControls.PairedKeyboard(_playerInput);
         }
 
         private float NearestHeading(float first, float second)
