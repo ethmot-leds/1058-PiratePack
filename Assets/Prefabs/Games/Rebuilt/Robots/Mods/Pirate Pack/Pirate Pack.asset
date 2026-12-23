@@ -13,7 +13,7 @@ MonoBehaviour:
   m_Name: Pirate Pack
   m_EditorClassIdentifier: 
   modpackName: Pirate Pack
-  modpackVersion: 1.2.1
+  modpackVersion: 1.3.0
   authorName: LeapFroggie
   description: 
   thumbnail: {fileID: 0}
