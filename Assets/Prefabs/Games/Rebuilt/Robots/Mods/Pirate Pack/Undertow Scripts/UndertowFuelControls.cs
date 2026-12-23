@@ -25,6 +25,8 @@ namespace PiratePack.Rebuilt.Undertow
         [SerializeField] private float passRpm = 4800f;
         [SerializeField] private float passHoodAngle = 33f;
         [SerializeField, Min(0f)] private float spinUpSeconds = 0.25f;
+        [Tooltip("Seconds of continuous shooting before the intake pivots up to funnel fuel.")]
+        [SerializeField, Min(0f)] private float shootingLiftDelay;
         [SerializeField, Min(1f)] private float hoodDegreesPerSecond = 120f;
         [Tooltip("Degrees below the fully raised CAD pose when idle. Visual only.")]
         [SerializeField, Range(0f, 35f)] private float hoodIdleDrop = 18f;
@@ -41,6 +43,7 @@ namespace PiratePack.Rebuilt.Undertow
         private Vector3 homeHood, hoodPivot;
         private float hoodAngle;
         private float spinTime;
+        private float shootingTime;
         private bool intakeDeployed;
         private UndertowDriveController drive;
         private readonly Collider[] fuel = new Collider[80];
@@ -173,7 +176,8 @@ namespace PiratePack.Rebuilt.Undertow
             bool passing = running && (Pressed("AutoPass") || (keyboard != null && keyboard.eKey.isPressed));
             bool shooting = running && (Pressed("ManualShoot") || Pressed("AutoShoot") ||
                                        (keyboard != null && (keyboard.qKey.isPressed || keyboard.kKey.isPressed)));
-            bool reverse = running && (Pressed("DpadR") || (keyboard != null && keyboard.xKey.isPressed));
+            bool reverse = running && (Pressed("RobotSpecial1") || Pressed("DpadR") ||
+                                       (keyboard != null && (keyboard.vKey.isPressed || keyboard.xKey.isPressed)));
             bool stow = running && (Pressed("Stow") || (keyboard != null && keyboard.zKey.isPressed));
             bool firing = (shooting || passing) && !reverse && !stow;
             bool outsideAlliance = shooting && (rebuilt ? !rebuilt.InAllianceZone() :
@@ -182,15 +186,19 @@ namespace PiratePack.Rebuilt.Undertow
             passing &= !shooting;
 
             // Shift controls roller power directly, but the pivot holds its last command.
-            if (!running || stow || (shooting && firing))
+            // While shooting, it also waits before lifting. A shorter burst leaves it in place.
+            bool shootingNow = shooting && firing;
+            bool lifting = shootingNow && shootingTime >= shootingLiftDelay;
+            shootingTime = shootingNow ? shootingTime + Time.fixedDeltaTime : 0f;
+            if (!running || stow || lifting)
                 intakeDeployed = false;
-            else if (collecting)
-                intakeDeployed = true;
-            collecting &= intakeDeployed;
+            else if ((collecting || reverse) && !shootingNow)
+                intakeDeployed = true; // Outtake also needs the intake down and the hopper open.
+            collecting &= intakeDeployed && !shootingNow;
 
             var exit = GetShotExit();
             var shot = UpdateShooter(exit, target, zonePass, passing, aligned, firing);
-            ApplyRollers(collecting, reverse, shooting && shot.firing, shot.feeding);
+            ApplyRollers(collecting, reverse, lifting && shot.firing, shot.feeding);
             cannon.SetRpm(reverse ? -1200f : shot.firing ? shot.rpm : 0f);
             AdvanceTransfers(exit, running);
             if (shot.feeding) FeedAimedShot(exit, shot.rpm);
@@ -227,10 +235,10 @@ namespace PiratePack.Rebuilt.Undertow
             return (firing, feeding, rpm);
         }
 
-        private void ApplyRollers(bool collecting, bool reverse, bool shooting, bool feeding)
+        private void ApplyRollers(bool collecting, bool reverse, bool lifting, bool feeding)
         {
             SetMotorSound(intakeAudio, collecting || reverse ? 0.26f : 0f, reverse ? 0.85f : 1f);
-            intake.SetIntakePosition(shooting
+            intake.SetIntakePosition(lifting
                 ? IntakePosition.Shooting
                 : intakeDeployed
                 ? IntakePosition.Deployed
@@ -407,7 +415,7 @@ namespace PiratePack.Rebuilt.Undertow
             if (intakeAudio) intakeAudio.Stop();
             if (flywheelAudio) flywheelAudio.Stop();
             if (shotAudio) shotAudio.Stop();
-            hoodAngle = spinTime = 0f;
+            hoodAngle = spinTime = shootingTime = 0f;
             if (hood && chassis) PoseHood();
         }
 

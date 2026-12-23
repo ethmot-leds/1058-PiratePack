@@ -61,7 +61,7 @@ internal static class UndertowNetSetup
     {
         var crown = root.GetComponentsInChildren<MeshRenderer>(true)
             .Where(m=>m.name.StartsWith("Hopper Extension Crown")).ToArray();
-        if(crown.Length!=12) throw new System.InvalidOperationException(root.name+" unexpected crown count "+crown.Length);
+        if(crown.Length!=12 && crown.Length!=0) throw new System.InvalidOperationException(root.name+" unexpected crown count "+crown.Length);
         foreach(var m in crown)
         {
             m.enabled=false;
