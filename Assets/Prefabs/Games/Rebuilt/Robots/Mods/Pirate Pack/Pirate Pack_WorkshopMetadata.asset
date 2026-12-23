@@ -15,7 +15,7 @@ MonoBehaviour:
   modpack: {fileID: 11400000, guid: 49a3397a1c329874b8e5a6a0e08be8ca, type: 2}
   title: Pirate Pack
   description: This pack contains 1058's two onseason robots, Undertow and Overboard.
-  previewImage: {fileID: 2800000, guid: 0f086bc9d175b8a4d8329f176aa8eefb, type: 3}
+  previewImage: {fileID: 2800000, guid: e903cfdb1cc219148972ed3193a72698, type: 3}
   tags:
   - Rebuilt
   - 1058
@@ -23,6 +23,6 @@ MonoBehaviour:
   - Undertow
   - Overboard
   - 2026
-  visibility: 1
+  visibility: 0
   publishedFileId: 3856957840
   autoBumpPatchOnBuild: 0
