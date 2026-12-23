@@ -29,6 +29,24 @@ namespace PiratePack.Rebuilt.Undertow
                    Mathf.Abs(root.InverseTransformPoint(mesh.bounds.center).z - Front) < 0.03f;
         }
 
+        // Robot-local height of the front hopper plate's top edge.
+        private static float PlateTop(Transform root)
+        {
+            float top = 0f;
+            foreach (var mesh in root.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if (!mesh.name.StartsWith("Extendable Hopper Front", System.StringComparison.Ordinal)) continue;
+                var box = mesh.localBounds;
+                for (int i = 0; i < 8; i++)
+                {
+                    var corner = box.center + Vector3.Scale(box.extents,
+                        new Vector3((i & 1) * 2 - 1, (i & 2) - 1, (i & 4) / 2 - 1));
+                    top = Mathf.Max(top, root.InverseTransformPoint(mesh.transform.TransformPoint(corner)).y);
+                }
+            }
+            return top;
+        }
+
         public UndertowHopperSlide(Rigidbody chassis, Transform intake, Transform mouth)
         {
             var root = chassis.transform;
@@ -76,7 +94,18 @@ namespace PiratePack.Rebuilt.Undertow
                 panel.center = center;
                 panel.size = size;
             }
+            const float panelTop = 0.56f;
             Panel(new Vector3(0, 0.38f, 0), new Vector3(0.735f, 0.36f, 0.025f));
+            // A taller front plate has to hit the trench. Fuel ignores the added
+            // height so shots over the plate are unchanged.
+            float plateTop = PlateTop(root);
+            if (plateTop > panelTop)
+            {
+                var upper = carriage.AddComponent<BoxCollider>();
+                upper.center = new Vector3(0f, (panelTop + plateTop) / 2f, 0f);
+                upper.size = new Vector3(0.735f, plateTop - panelTop, 0.025f);
+                upper.excludeLayers = LayerMask.GetMask("GamePiece1", "GamePieceAlt");
+            }
             // The deployed roller drops below the front panel. Continue its
             // contact face down the rail so the carriage cannot cross the roller
             // and trap it outside. Leave the opening clear for fuel and the field.

@@ -159,6 +159,18 @@ Transform:
     type: 3}
   m_PrefabInstance: {fileID: 1281628501063970072}
   m_PrefabAsset: {fileID: 0}
+--- !u!23 &5013626509719432031 stripped
+MeshRenderer:
+  m_CorrespondingSourceObject: {fileID: 6078373969224910407, guid: 46651dab10d748719bf58024e54d3d68,
+    type: 3}
+  m_PrefabInstance: {fileID: 1281628501063970072}
+  m_PrefabAsset: {fileID: 0}
+--- !u!23 &6341990813505653501 stripped
+MeshRenderer:
+  m_CorrespondingSourceObject: {fileID: 5317068219740366821, guid: 46651dab10d748719bf58024e54d3d68,
+    type: 3}
+  m_PrefabInstance: {fileID: 1281628501063970072}
+  m_PrefabAsset: {fileID: 0}
 --- !u!1001 &4943255486696514214
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -167,6 +179,21 @@ PrefabInstance:
     serializedVersion: 3
     m_TransformParent: {fileID: 0}
     m_Modifications:
+    - target: {fileID: 356044850900628270, guid: 3c654893760977644b3c28976062ac95,
+        type: 3}
+      propertyPath: bumperMeshes.Array.size
+      value: 2
+      objectReference: {fileID: 0}
+    - target: {fileID: 356044850900628270, guid: 3c654893760977644b3c28976062ac95,
+        type: 3}
+      propertyPath: 'bumperMeshes.Array.data[0]'
+      value: 
+      objectReference: {fileID: 6341990813505653501}
+    - target: {fileID: 356044850900628270, guid: 3c654893760977644b3c28976062ac95,
+        type: 3}
+      propertyPath: 'bumperMeshes.Array.data[1]'
+      value: 
+      objectReference: {fileID: 5013626509719432031}
     - target: {fileID: 3804215003425957616, guid: 3c654893760977644b3c28976062ac95,
         type: 3}
       propertyPath: m_Name

@@ -176,7 +176,8 @@ namespace PiratePack.Rebuilt.Undertow
             bool passing = running && (Pressed("AutoPass") || (keyboard != null && keyboard.eKey.isPressed));
             bool shooting = running && (Pressed("ManualShoot") || Pressed("AutoShoot") ||
                                        (keyboard != null && (keyboard.qKey.isPressed || keyboard.kKey.isPressed)));
-            bool reverse = running && (Pressed("DpadR") || (keyboard != null && keyboard.xKey.isPressed));
+            bool reverse = running && (Pressed("RobotSpecial1") || Pressed("DpadR") ||
+                                       (keyboard != null && (keyboard.vKey.isPressed || keyboard.xKey.isPressed)));
             bool stow = running && (Pressed("Stow") || (keyboard != null && keyboard.zKey.isPressed));
             bool firing = (shooting || passing) && !reverse && !stow;
             bool outsideAlliance = shooting && (rebuilt ? !rebuilt.InAllianceZone() :
@@ -191,8 +192,8 @@ namespace PiratePack.Rebuilt.Undertow
             shootingTime = shootingNow ? shootingTime + Time.fixedDeltaTime : 0f;
             if (!running || stow || lifting)
                 intakeDeployed = false;
-            else if (collecting && !shootingNow)
-                intakeDeployed = true;
+            else if ((collecting || reverse) && !shootingNow)
+                intakeDeployed = true; // Outtake also needs the intake down and the hopper open.
             collecting &= intakeDeployed && !shootingNow;
 
             var exit = GetShotExit();

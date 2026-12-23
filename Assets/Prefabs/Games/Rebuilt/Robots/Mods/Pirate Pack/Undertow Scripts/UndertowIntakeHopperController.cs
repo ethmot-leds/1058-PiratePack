@@ -71,7 +71,7 @@ namespace PiratePack.Rebuilt.Undertow
         // Robot-local face of the gate used by the editor preload layout.
         public const float FeedGateFace = -0.20f;
         public const float NetGateFace = 0.012f;
-        private BoxCollider intakeGate, feedGate, shelf;
+        private BoxCollider intakeGate, feedGate, shelf, rearGuard;
         private readonly Collider[] contents = new Collider[80];
         private readonly List<(Rigidbody ball, SphereCollider sphere, float radius)> compressed = new();
         private float pressure;
@@ -156,7 +156,7 @@ namespace PiratePack.Rebuilt.Undertow
                 {
                     feedGate = AddHopperWall(new Vector3(0f, 0.41f, FeedGateFace - 0.02f),
                         new Vector3(0.72f, 0.30f, 0.04f));
-                    AddHopperWall(new Vector3(0f, 0.62f, -0.12f), new Vector3(0.68f, 0.28f, 0.12f));
+                    rearGuard = AddHopperWall(new Vector3(0f, 0.62f, -0.12f), new Vector3(0.68f, 0.28f, 0.12f));
                 }
                 foreach (float x in new[] { -0.321f, 0.321f })
                     AddHopperWall(new Vector3(x, 0.46f, 0.195f), new Vector3(0.04f, 0.40f, 0.87f));
@@ -256,6 +256,11 @@ namespace PiratePack.Rebuilt.Undertow
                     float speed = Vector3.Dot(ball.velocity - pivotJoint.connectedBody.GetPointVelocity(ball.position), transform.forward);
                     DriveFuel(ball, -transform.forward * Mathf.Clamp(speed + 0.45f, 0f, 5f * Time.fixedDeltaTime));
                 }
+                else if (Ejecting && ball.detectCollisions)
+                {
+                    float speed = Vector3.Dot(ball.velocity - pivotJoint.connectedBody.GetPointVelocity(ball.position), transform.forward);
+                    DriveFuel(ball, transform.forward * Mathf.Clamp(0.7f - speed, 0f, 8f * Time.fixedDeltaTime));
+                }
                 if (pressure == 0f) continue;
                 bool tracked = false;
                 foreach (var entry in compressed)
@@ -313,6 +318,8 @@ namespace PiratePack.Rebuilt.Undertow
                     Physics.IgnoreCollision(intakeGate, col, allow);
                     Physics.IgnoreCollision(shelf, col, allow);
                     if (rollerCore) Physics.IgnoreCollision(rollerCore, col, allow);
+                    // The back row has to rise over the indexer roller to leave.
+                    if (rearGuard && (!allow || Ejecting)) Physics.IgnoreCollision(rearGuard, col, allow);
                 }
         }
 
@@ -320,6 +327,47 @@ namespace PiratePack.Rebuilt.Undertow
         {
             foreach (var item in activePickups) SetGatePassage(item.ball, false);
             activePickups.Clear();
+        }
+
+        private bool Ejecting => intakeRollerState == IntakeRollerState.Reverse &&
+            intakePosition == IntakePosition.Deployed && RobotControls.RobotEnabled;
+
+        // Start the front-most free ball toward the opening, one per lane at a time.
+        private void QueueOuttake()
+        {
+            int hits = Physics.OverlapBoxNonAlloc(transform.TransformPoint(0f, 0.42f, 0.23f),
+                new Vector3(0.32f, 0.16f, 0.41f), contents, transform.rotation, fuelMask, QueryTriggerInteraction.Ignore);
+            Rigidbody next = null;
+            float front = float.NegativeInfinity;
+            for (int i = 0; i < hits; i++)
+            {
+                var ball = contents[i].attachedRigidbody;
+                if (!ball || ball.isKinematic || !ball.detectCollisions || !ball.CompareTag("Fuel")) continue;
+                var p = transform.InverseTransformPoint(ball.position);
+                if (p.z <= front || p.z > hopperSlide.FrontPosition || p.y < 0.26f || p.y > 0.50f ||
+                    Mathf.Abs(p.x) > 0.31f) continue;
+                bool busy = false;
+                foreach (var item in activePickups)
+                {
+                    if (!item.ball) continue;
+                    var other = transform.InverseTransformPoint(item.ball.position);
+                    if (item.ball == ball || (other.y > 0.20f && Mathf.Abs(other.x - p.x) < 0.15f)) { busy = true; break; }
+                }
+                if (busy) continue;
+                next = ball;
+                front = p.z;
+            }
+            if (!next) return;
+            SetGatePassage(next, true);
+            activePickups.Add(new Pickup { ball = next, stage = PickupStage.Release, started = Time.fixedTime });
+        }
+
+        private static Vector3 OuttakeGoal(Vector3 p, float x, float tip)
+        {
+            // Drop through the gap between the bumper and the front plate,
+            // then leave along the floor under the plate and the roller.
+            if (p.y > 0.12f) return new Vector3(x, p.z < 0.495f ? 0.44f : 0.075f, 0.52f);
+            return new Vector3(x, 0.075f, tip + 0.35f);
         }
 
         private void AssistPickup()
@@ -330,8 +378,9 @@ namespace PiratePack.Rebuilt.Undertow
             bool assisted = suctionReach > 0f && intakeRollerState == IntakeRollerState.Intake &&
                 intakePosition == IntakePosition.Deployed && robotEnabled;
             if (outerRoller) outerRoller.enabled = !assisted && activePickups.Count == 0;
+            bool ejecting = Ejecting;
             if (!mouth || !pivotJoint.connectedBody || !robotEnabled ||
-                intakeRollerState == IntakeRollerState.Reverse)
+                (intakeRollerState == IntakeRollerState.Reverse && !ejecting))
             {
                 ClearPickup();
                 return;
@@ -339,6 +388,8 @@ namespace PiratePack.Rebuilt.Undertow
 
             Vector3 tip = transform.InverseTransformPoint(mouth.position);
             bool accepting = assisted && tip.y <= 0.27f && tip.z >= 0.45f;
+            // Wait until the intake is down and has pushed the hopper open.
+            if (ejecting && tip.y <= 0.27f && hopperSlide.FrontPosition > 0.60f) QueueOuttake();
             if (!accepting && activePickups.Count == 0) return;
 
             var chassis = pivotJoint.connectedBody;
@@ -381,10 +432,14 @@ namespace PiratePack.Rebuilt.Undertow
                 }
                 Vector3 p = transform.InverseTransformPoint(ball.position);
                 float age = Time.fixedTime - item.started;
-                if (p.z < 0.235f || p.z > Mathf.Max(0.78f, tip.z + reach + 0.02f) || Mathf.Abs(p.x) > 0.31f ||
+                float exit = ejecting ? tip.z + 0.15f : 0.59f;
+                if ((p.z < 0.235f && !ejecting) || p.z > Mathf.Max(0.78f, tip.z + reach + 0.02f) || Mathf.Abs(p.x) > 0.31f ||
                     p.y < -0.05f || p.y > 0.54f || age > 1.65f ||
-                    (item.stage == PickupStage.Release && p.z > 0.59f))
+                    (item.stage == PickupStage.Release && p.z > exit))
                 {
+                    // Leave rolling away, so floor friction does not pull the ball back.
+                    if (ejecting && p.z > exit)
+                        ball.angularVelocity = Vector3.Cross(Vector3.up, ball.velocity) / 0.075f;
                     SetGatePassage(ball, false);
                     activePickups.RemoveAt(i);
                     continue;
@@ -407,6 +462,7 @@ namespace PiratePack.Rebuilt.Undertow
                 // ball or a stalled pickup instead of pinning it against the gate.
                 if ((!accepting && item.stage == PickupStage.UnderRoller) ||
                     (age > 1.1f && p.z > 0.325f)) item.stage = PickupStage.Release;
+                if (ejecting) item.stage = PickupStage.Release;
                 activePickups[i] = item;
                 float x = Mathf.Clamp(p.x, -0.235f, 0.235f);
                 Vector3 goal = item.stage switch
@@ -414,6 +470,7 @@ namespace PiratePack.Rebuilt.Undertow
                     PickupStage.UnderRoller => new Vector3(x, 0.075f, 0.43f),
                     PickupStage.Lift => new Vector3(x, 0.435f, 0.46f),
                     PickupStage.ThroughGate => new Vector3(x, 0.415f, 0.19f),
+                    _ when ejecting => OuttakeGoal(p, x, tip.z),
                     _ => new Vector3(x, p.z < 0.46f ? 0.41f : 0.075f, 0.72f)
                 };
                 // Match chassis speed before reaching the bumper, then ease
