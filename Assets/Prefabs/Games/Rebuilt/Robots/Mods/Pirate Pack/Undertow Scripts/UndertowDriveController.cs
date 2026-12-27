@@ -18,6 +18,8 @@ namespace PiratePack.Rebuilt.Undertow
     {
         private const float NormalTurnMultiplier = 0.70f;
         private const float SlowMultiplier = 0.25f;
+        private const float ScoreOnTheMoveMultiplier = 0.30f;
+        private const float FeedOnTheMoveMultiplier = 0.50f;
         private const float BumpMultiplier = 2.8f / (15.5f * 0.3048f);
 
         [Header("Heading")]
@@ -45,6 +47,11 @@ namespace PiratePack.Rebuilt.Undertow
         [SerializeField] private InputActionReference enableBumpSlow;
         [SerializeField] private InputActionReference disableBumpSlow;
         [SerializeField] private InputActionReference resetPerspective;
+
+        public enum Shot { None, Score, Feed }
+
+        /// <summary>The shot being asked for, set by the fuel controls before this runs.</summary>
+        public Shot Firing { get; set; }
 
         private DriveController _drive;
         private RobotBase _robot;
@@ -135,25 +142,29 @@ namespace PiratePack.Rebuilt.Undertow
                 return false;
             }
             float heading = Mathf.Atan2(delta.x, delta.z) * Mathf.Rad2Deg - shooterYaw;
-            float error = HoldYaw(heading, zonePass);
+            // Driving swings the bearing to the target. Turn with it so the robot
+            // stays on aim and can keep firing on the move.
+            var travel = body.velocity;
+            float bearingRate = (delta.x * travel.z - delta.z * travel.x) / delta.sqrMagnitude;
+            float error = HoldYaw(heading, bearingRate * Mathf.Rad2Deg, zonePass);
             float tolerance = zonePass ? passAlignmentTolerance : alignmentTolerance;
             // The hub's low turn-rate limit would otherwise delay passes until nearly centered.
             float rateLimit = zonePass ? Mathf.Max(0.21f, tolerance * 5f * Mathf.Deg2Rad) : 0.21f;
-            alignedTime = Mathf.Abs(error) <= tolerance && Mathf.Abs(body.angularVelocity.y) < rateLimit
+            alignedTime = Mathf.Abs(error) <= tolerance && Mathf.Abs(body.angularVelocity.y - bearingRate) < rateLimit
                 ? alignedTime + Time.fixedDeltaTime : 0f;
             return alignedTime >= 0.10f;
         }
 
-        private float HoldYaw(float heading, bool zonePass)
+        private float HoldYaw(float heading, float headingRate, bool zonePass)
         {
             float error = Mathf.DeltaAngle(body.rotation.eulerAngles.y, heading);
-            float rate = body.angularVelocity.y * Mathf.Rad2Deg;
+            float rate = body.angularVelocity.y * Mathf.Rad2Deg - headingRate;
             // Limit hub turns by the stopping distance remaining, then use
             // yaw-rate feedback to settle inside the firing window.
             float turn = zonePass
                 ? Mathf.Clamp(error * 5f - rate * 0.35f, -190f, 190f)
                 : HubTurnRate(error, rate);
-            _drive.TurnAssist(turn, true);
+            _drive.TurnAssist(turn + headingRate, true);
             return error;
         }
 
@@ -202,7 +213,10 @@ namespace PiratePack.Rebuilt.Undertow
 
             bool slowHeld = Held(slow) || (keyboard != null && keyboard.leftCtrlKey.isPressed);
             float multiplier = _bumpSlow ? BumpMultiplier : slowHeld ? SlowMultiplier : 1f;
-            _drive.SetDriveMp(multiplier);
+            bool firingOnTheMove = Firing != Shot.None && _playerInput.inputIsActive && _robot.TranslateAction != null &&
+                                   _robot.TranslateAction.ReadValue<Vector2>().sqrMagnitude > 0.0025f;
+            float shotCap = Firing == Shot.Score ? ScoreOnTheMoveMultiplier : FeedOnTheMoveMultiplier;
+            _drive.SetDriveMp(firingOnTheMove ? Mathf.Min(multiplier, shotCap) : multiplier);
             _drive.SetTurnMp(Mathf.Min(multiplier, NormalTurnMultiplier));
 
             if (Held(brake) || (keyboard != null && keyboard.bKey.isPressed))
