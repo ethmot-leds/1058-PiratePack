@@ -56,8 +56,9 @@ namespace PiratePack.Rebuilt.Undertow
         private struct Transfer
         {
             public Rigidbody ball;
-            public Vector3 start, velocity;
-            public float elapsed;
+            public Vector3 start, target;
+            public float elapsed, speed, tilt;
+            public bool aimed, zonePass;
         }
         private readonly Transfer[] transfers = new Transfer[LaneCount];
         private Rigidbody chassis;
@@ -182,26 +183,32 @@ namespace PiratePack.Rebuilt.Undertow
             bool firing = (shooting || passing) && !reverse && !stow;
             bool outsideAlliance = shooting && (rebuilt ? !rebuilt.InAllianceZone() :
                 transform.localPosition.x <= practiceZoneEdge);
+            // A shot from outside the alliance zone is a feed, the same as the pass button.
+            drive.Firing = !firing ? UndertowDriveController.Shot.None
+                : passing && !shooting || outsideAlliance ? UndertowDriveController.Shot.Feed
+                : UndertowDriveController.Shot.Score;
             bool aligned = drive.RequestShot(shooting && firing, outsideAlliance, out var target, out bool zonePass);
             passing &= !shooting;
 
             // Shift controls roller power directly, but the pivot holds its last command.
             // While shooting, it also waits before lifting. A shorter burst leaves it in place.
             bool shootingNow = shooting && firing;
-            bool lifting = shootingNow && shootingTime >= shootingLiftDelay;
+            // Holding intake while moving keeps it down and collecting, even while shooting.
+            bool keepDown = running && !stow && RobotControls.HoldingIntakeOnTheMove(input);
+            bool lifting = shootingNow && !keepDown && shootingTime >= shootingLiftDelay;
             shootingTime = shootingNow ? shootingTime + Time.fixedDeltaTime : 0f;
             if (!running || stow || lifting)
                 intakeDeployed = false;
-            else if ((collecting || reverse) && !shootingNow)
+            else if (keepDown || ((collecting || reverse) && !shootingNow))
                 intakeDeployed = true; // Outtake also needs the intake down and the hopper open.
-            collecting &= intakeDeployed && !shootingNow;
+            collecting &= intakeDeployed && (keepDown || !shootingNow);
 
             var exit = GetShotExit();
             var shot = UpdateShooter(exit, target, zonePass, passing, aligned, firing);
             ApplyRollers(collecting, reverse, lifting && shot.firing, shot.feeding);
             cannon.SetRpm(reverse ? -1200f : shot.firing ? shot.rpm : 0f);
             AdvanceTransfers(exit, running);
-            if (shot.feeding) FeedAimedShot(exit, shot.rpm);
+            if (shot.feeding) FeedAimedShot(exit, shot.rpm, !passing, target, zonePass);
         }
 
         private Vector3 GetShotExit()
@@ -309,12 +316,17 @@ namespace PiratePack.Rebuilt.Undertow
             }
         }
 
-        private void FeedAimedShot(Vector3 exit, float rpm)
+        private Vector3 LaunchDirection(float tilt)
+        {
+            var heading = Vector3.ProjectOnPlane(forwardShot ? transform.forward : -transform.forward, Vector3.up).normalized;
+            return Vector3.up * Mathf.Cos(tilt) + heading * Mathf.Sin(tilt);
+        }
+
+        private void FeedAimedShot(Vector3 exit, float rpm, bool aimed, Vector3 target, bool zonePass)
         {
             QueueFuelByLane();
             float tilt = hoodAngle * Mathf.Deg2Rad;
-            var heading = Vector3.ProjectOnPlane(forwardShot ? transform.forward : -transform.forward, Vector3.up).normalized;
-            var direction = Vector3.up * Mathf.Cos(tilt) + heading * Mathf.Sin(tilt);
+            var direction = LaunchDirection(tilt);
             // Parallel lanes preserve the CAD spread. A blocked exit only stops its own lane.
             for (int lane = 0; lane < LaneCount; lane++)
             {
@@ -328,7 +340,8 @@ namespace PiratePack.Rebuilt.Undertow
                 // Its rigidbody travels through the lane over many physics steps.
                 transfers[lane] = new Transfer {
                     ball = ball, start = transform.InverseTransformPoint(ball.position),
-                    velocity = direction * (rpm * speedPerThousandRpm / 1000f)
+                    speed = rpm * speedPerThousandRpm / 1000f, tilt = tilt,
+                    aimed = aimed, target = target, zonePass = zonePass
                 };
                 ball.detectCollisions = false;
                 nextShot[lane] = Time.fixedTime + shotInterval;
@@ -354,7 +367,7 @@ namespace PiratePack.Rebuilt.Undertow
                     if (!ball.isKinematic && ball.gameObject.activeInHierarchy &&
                         (ball.position - transform.position).sqrMagnitude <= 1f)
                     {
-                        ball.velocity = running ? shot.velocity : Vector3.zero;
+                        ball.velocity = running ? ReleaseVelocity(shot, exit) : Vector3.zero;
                         // Four simultaneous exits share one transient to avoid clipping.
                         if (running && shotClip && Time.fixedTime >= nextShotSound)
                         {
@@ -389,6 +402,19 @@ namespace PiratePack.Rebuilt.Undertow
             }
         }
 
+        // The robot keeps moving during the feed, so aim from where it is and
+        // where it faces at release rather than when the feed began.
+        private Vector3 ReleaseVelocity(Transfer shot, Vector3 exit)
+        {
+            float speed = shot.speed, tilt = shot.tilt;
+            if (shot.aimed && PlanShot(exit, shot.target, shot.zonePass, out float rpm, out float angle))
+            {
+                speed = rpm * speedPerThousandRpm / 1000f;
+                tilt = angle * Mathf.Deg2Rad;
+            }
+            return LaunchDirection(tilt) * speed;
+        }
+
         private static Vector3 UnderIndexer(Vector3 start, Vector3 muzzle, float elapsed,
             float feedTime, float riseTime)
         {
@@ -411,6 +437,7 @@ namespace PiratePack.Rebuilt.Undertow
 
         private void OnDisable()
         {
+            if (drive) drive.Firing = UndertowDriveController.Shot.None;
             AdvanceTransfers(Vector3.zero, false);
             if (intakeAudio) intakeAudio.Stop();
             if (flywheelAudio) flywheelAudio.Stop();
